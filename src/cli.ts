@@ -2,66 +2,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import fg from "fast-glob";
 import pc from "picocolors";
-import {
-  TailwindLanguageServer,
-  type Diagnostic,
-  type PublishDiagnosticsParams,
-} from "./tailwind-language-server.js";
-
-interface LintOptions {
-  cwd?: string;
-  files?: string[];
-  patterns?: string[];
-}
-
-interface LintResult {
-  file: string;
-  diagnostics: Diagnostic[];
-}
-
-// Map language IDs based on file extension
-function getLanguageId(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const languageMap: Record<string, string> = {
-    ".html": "html",
-    ".htm": "html",
-    ".vue": "vue",
-    ".svelte": "svelte",
-    ".astro": "astro",
-    ".jsx": "javascriptreact",
-    ".tsx": "typescriptreact",
-    ".js": "javascript",
-    ".ts": "typescript",
-    ".css": "css",
-    ".scss": "scss",
-    ".less": "less",
-    ".php": "php",
-    ".erb": "erb",
-    ".ejs": "ejs",
-    ".hbs": "handlebars",
-    ".twig": "twig",
-    ".blade.php": "blade",
-    ".liquid": "liquid",
-    ".njk": "nunjucks",
-    ".pug": "pug",
-    ".jade": "jade",
-  };
-
-  // Check for compound extensions first
-  if (filePath.endsWith(".blade.php")) return "blade";
-
-  return languageMap[ext] || "html";
-}
-
-function fileUriFromPath(filePath: string): string {
-  return `file://${path.resolve(filePath)}`;
-}
-
-function pathFromFileUri(uri: string): string {
-  return uri.replace("file://", "");
-}
+import { lint, type Diagnostic } from "./index.js";
+import { runMcpServer } from "./mcp-server.js";
 
 function formatDiagnostic(
   diagnostic: Diagnostic,
@@ -116,99 +59,14 @@ function formatDiagnostic(
   return output;
 }
 
-export async function lint(options: LintOptions = {}): Promise<LintResult[]> {
-  const cwd = options.cwd || process.cwd();
-
-  // Find files to lint
-  let files: string[] = [];
-  if (options.files && options.files.length > 0) {
-    files = options.files.map((f) => path.resolve(cwd, f));
-  } else {
-    const patterns = options.patterns || [
-      "**/*.html",
-      "**/*.vue",
-      "**/*.svelte",
-      "**/*.astro",
-      "**/*.jsx",
-      "**/*.tsx",
-      "**/*.css",
-    ];
-    files = await fg(patterns, {
-      cwd,
-      absolute: true,
-      ignore: ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.git/**"],
-    });
-  }
-
-  if (files.length === 0) {
-    console.log(pc.yellow("No files found to lint."));
-    return [];
-  }
-
-  // Start language server
-  const server = new TailwindLanguageServer({
-    workspaceFolder: cwd,
-  });
-
-  const results: LintResult[] = [];
-  const pendingDiagnostics = new Map<string, (diagnostics: Diagnostic[]) => void>();
-  const receivedDiagnostics = new Map<string, Diagnostic[]>();
-
-  server.onDiagnostics((params: PublishDiagnosticsParams) => {
-    const resolver = pendingDiagnostics.get(params.uri);
-    if (resolver) {
-      resolver(params.diagnostics);
-      pendingDiagnostics.delete(params.uri);
-    }
-    receivedDiagnostics.set(params.uri, params.diagnostics);
-  });
-
-  try {
-    console.log(pc.gray(`Initializing Tailwind CSS language server...`));
-    await server.ensureInitialized();
-    console.log(pc.gray(`Linting ${files.length} file(s)...\n`));
-
-    // Give the server a moment to initialize projects
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    for (const file of files) {
-      const uri = fileUriFromPath(file);
-      const content = fs.readFileSync(file, "utf-8");
-      const languageId = getLanguageId(file);
-
-      // Create a promise that resolves when we receive diagnostics
-      const diagnosticsPromise = new Promise<Diagnostic[]>((resolve) => {
-        pendingDiagnostics.set(uri, resolve);
-
-        // Timeout after 10 seconds
-        setTimeout(() => {
-          if (pendingDiagnostics.has(uri)) {
-            pendingDiagnostics.delete(uri);
-            resolve(receivedDiagnostics.get(uri) || []);
-          }
-        }, 10000);
-      });
-
-      await server.openDocument(uri, content, languageId);
-
-      const diagnostics = await diagnosticsPromise;
-
-      await server.closeDocument(uri);
-
-      results.push({
-        file: path.relative(cwd, file),
-        diagnostics,
-      });
-    }
-  } finally {
-    await server.shutdown();
-  }
-
-  return results;
-}
-
 async function main() {
   const args = process.argv.slice(2);
+
+  // Handle MCP server mode
+  if (args.includes("--mcp")) {
+    await runMcpServer();
+    return;
+  }
 
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`
@@ -220,12 +78,14 @@ ${pc.bold("Usage:")}
 ${pc.bold("Options:")}
   -h, --help     Show this help message
   --cwd <dir>    Working directory (default: current directory)
+  --mcp          Run as MCP (Model Context Protocol) server
 
 ${pc.bold("Examples:")}
   tailwind-cli-lint                          # Lint all supported files
   tailwind-cli-lint src/                     # Lint files in src/
   tailwind-cli-lint index.html app.vue       # Lint specific files
   tailwind-cli-lint --cwd ./my-project       # Lint in a different directory
+  tailwind-cli-lint --mcp                    # Run as MCP server
 `);
     process.exit(0);
   }
@@ -244,12 +104,20 @@ ${pc.bold("Examples:")}
   }
 
   console.log(pc.bold("\n🔍 Tailwind CSS CLI Lint\n"));
+  console.log(pc.gray(`Initializing Tailwind CSS language server...`));
 
   try {
     const results = await lint({
       cwd,
       files: files.length > 0 ? files : undefined,
     });
+
+    if (results.length === 0) {
+      console.log(pc.yellow("No files found to lint."));
+      process.exit(0);
+    }
+
+    console.log(pc.gray(`Linting ${results.length} file(s)...\n`));
 
     let totalErrors = 0;
     let totalWarnings = 0;

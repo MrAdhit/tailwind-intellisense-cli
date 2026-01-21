@@ -14,10 +14,12 @@
   "license": "ISC",
   "packageManager": "pnpm@10.28.0",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.3",
     "@tailwindcss/language-server": "^0.14.29",
     "fast-glob": "^3.3.3",
     "picocolors": "^1.1.1",
-    "tailwindcss": "^4.1.18"
+    "tailwindcss": "^4.1.18",
+    "zod": "^4.3.5"
   },
   "devDependencies": {
     "@types/node": "^25.0.9",
