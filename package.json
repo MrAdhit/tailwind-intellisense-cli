@@ -1,0 +1,30 @@
+{
+  "name": "tailwind-cli-lint",
+  "version": "1.0.0",
+  "description": "",
+  "main": "./dist/index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "lint": "node --experimental-strip-types src/cli.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.28.0",
+  "dependencies": {
+    "@tailwindcss/language-server": "^0.14.29",
+    "fast-glob": "^3.3.3",
+    "picocolors": "^1.1.1",
+    "tailwindcss": "^4.1.18"
+  },
+  "devDependencies": {
+    "@types/node": "^25.0.9",
+    "typescript": "^5.9.3"
+  },
+  "type": "module",
+  "bin": {
+    "tailwind-cli-lint": "./dist/cli.js"
+  }
+}
